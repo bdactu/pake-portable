@@ -1,1 +1,112 @@
 
+name: Générer un fichier IPA
+
+on:
+  workflow_dispatch:
+    inputs:
+      app_name:
+        description: Nom de l'application
+        type: string
+        required: true
+      website_url:
+        description: URL du site
+        type: string
+        required: true
+      icon_url:
+        description: URL de l'icône
+        type: string
+        required: false
+      app_version:
+        description: Version
+        type: string
+        default: "1.0.0"
+        required: true
+      open_external:
+        description: Ouvrir les liens externes dans Safari
+        type: boolean
+        default: false
+
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - name: Installer XcodeGen
+        run: brew install xcodegen
+
+      - name: Créer le projet iOS
+        env:
+          APP: ${{ inputs.app_name }}
+          URL: ${{ inputs.website_url }}
+          VERSION: ${{ inputs.app_version }}
+          EXTERNAL: ${{ inputs.open_external }}
+        run: |
+          mkdir -p Sources dist
+
+          cat > project.yml <<'EOF'
+          name: WebWrapper
+          options:
+            deploymentTarget:
+              iOS: "15.0"
+          targets:
+            WebWrapper:
+              type: application
+              platform: iOS
+              sources:
+                - Sources
+              settings:
+                base:
+                  PRODUCT_BUNDLE_IDENTIFIER: org.generated.webwrapper
+                  SWIFT_VERSION: "5.0"
+                  GENERATE_INFOPLIST_FILE: YES
+          EOF
+
+          cat > Sources/WebWrapperApp.swift <<'EOF'
+          import SwiftUI
+          import WebKit
+
+          @main
+          struct WebWrapperApp: App {
+            var body: some Scene {
+              WindowGroup {
+                WebView().ignoresSafeArea()
+              }
+            }
+          }
+
+          struct WebView: UIViewRepresentable {
+            func makeUIView(context: Context) -> WKWebView {
+              let view = WKWebView()
+              view.load(URLRequest(url: URL(string: ProcessInfo.processInfo.environment["START_URL"] ?? "https://example.com")!))
+              return view
+            }
+            func updateUIView(_ uiView: WKWebView, context: Context) {}
+          }
+          EOF
+
+          xcodegen generate
+
+      - name: Compiler IPA non signé
+        env:
+          URL: ${{ inputs.website_url }}
+          VERSION: ${{ inputs.app_version }}
+          APP: ${{ inputs.app_name }}
+        run: |
+          xcodebuild \
+            -project WebWrapper.xcodeproj \
+            -scheme WebWrapper \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            build
+
+          APP_PATH=$(find build/Build/Products/Release-iphoneos -name '*.app' -maxdepth 1 | head -1)
+          mkdir -p package/Payload
+          cp -R "$APP_PATH" package/Payload/
+          cd package
+          zip -r "../dist/application.ipa" Payload
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: application-ios-ipa-non-signe
+          path: dist/*.ipa
