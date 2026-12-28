@@ -5,37 +5,86 @@ on:
   workflow_dispatch:
     inputs:
       website_url:
-        description: "Adresse du site à transformer en logiciel"
+        description: "Adresse du site à transformer"
         required: true
         type: string
+
       app_name:
         description: "Nom du logiciel"
         required: true
         type: string
 
+      icon_url:
+        description: "URL de l'icône (facultatif)"
+        required: false
+        type: string
+
+      app_version:
+        description: "Version du logiciel"
+        required: true
+        default: "1.0.0"
+        type: string
+
+      new_window:
+        description: "Ouvrir les liens externes dans une nouvelle fenêtre"
+        required: false
+        default: false
+        type: boolean
+
 jobs:
   build:
     name: Compilation Windows
     runs-on: windows-latest
+    timeout-minutes: 35
 
     steps:
       - name: Récupérer le projet
         uses: actions/checkout@v4
 
-      - name: Construire le logiciel avec Pake
-        id: pake
-        uses: tw93/Pake@v3
+      - name: Installer Node.js
+        uses: actions/setup-node@v4
         with:
-          url: ${{ inputs.website_url }}
-          name: ${{ inputs.app_name }}
-          output-dir: dist
-          width: 1200
-          height: 780
+          node-version: 22
+
+      - name: Installer Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Installer Pake
+        run: npm install -g pake-cli
+
+      - name: Préparer le dossier
+        run: New-Item -ItemType Directory -Force dist
+
+      - name: Compiler le logiciel
+        shell: pwsh
+        working-directory: dist
+        env:
+          INPUT_URL: ${{ inputs.website_url }}
+          INPUT_NAME: ${{ inputs.app_name }}
+          INPUT_ICON: ${{ inputs.icon_url }}
+          INPUT_VERSION: ${{ inputs.app_version }}
+          INPUT_NEW_WINDOW: ${{ inputs.new_window }}
+        run: |
+          $args = @(
+            $env:INPUT_URL,
+            "--name", $env:INPUT_NAME,
+            "--app-version", $env:INPUT_VERSION
+          )
+
+          if ($env:INPUT_ICON) {
+            $args += "--icon", $env:INPUT_ICON
+          }
+
+          if ($env:INPUT_NEW_WINDOW -eq "true") {
+            $args += "--new-window"
+          }
+
+          pake @args
 
       - name: Publier le logiciel
         uses: actions/upload-artifact@v4
         with:
           name: ${{ inputs.app_name }}-Windows
-          path: dist/*
+          path: dist/*.msi
           if-no-files-found: error
           retention-days: 30
