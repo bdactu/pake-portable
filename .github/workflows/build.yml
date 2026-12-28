@@ -1,0 +1,41 @@
+
+name: Fabriquer mon logiciel portable
+
+on:
+  workflow_dispatch:
+    inputs:
+      website_url:
+        description: "Adresse du site à transformer en logiciel"
+        required: true
+        type: string
+      app_name:
+        description: "Nom du logiciel"
+        required: true
+        type: string
+
+jobs:
+  build:
+    name: Compilation Windows
+    runs-on: windows-latest
+
+    steps:
+      - name: Récupérer le projet
+        uses: actions/checkout@v4
+
+      - name: Construire le logiciel avec Pake
+        id: pake
+        uses: tw93/Pake@v3
+        with:
+          url: ${{ inputs.website_url }}
+          name: ${{ inputs.app_name }}
+          output-dir: dist
+          width: 1200
+          height: 780
+
+      - name: Publier le logiciel
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ inputs.app_name }}-Windows
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 30
