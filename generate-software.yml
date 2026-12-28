@@ -1,0 +1,69 @@
+
+name: Générer un logiciel
+
+on:
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: Système cible
+        type: choice
+        required: true
+        options:
+          - windows-latest
+          - macos-latest
+      app_name:
+        description: Nom du logiciel
+        type: string
+        required: true
+      website_url:
+        description: URL du site
+        type: string
+        required: true
+      icon_url:
+        description: URL de l'icône
+        type: string
+        required: false
+      app_version:
+        description: Version
+        type: string
+        default: "1.0.0"
+        required: true
+      open_external:
+        description: Ouvrir les liens externes dans une nouvelle fenêtre
+        type: boolean
+        default: false
+
+jobs:
+  build:
+    runs-on: ${{ inputs.platform }}
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Installer Pake
+        run: npm install -g pake-cli
+
+      - name: Compiler
+        shell: bash
+        env:
+          URL: ${{ inputs.website_url }}
+          APP: ${{ inputs.app_name }}
+          ICON: ${{ inputs.icon_url }}
+          VERSION: ${{ inputs.app_version }}
+        run: |
+          mkdir -p dist
+          cd dist
+          ARGS=("$URL" --name "$APP" --app-version "$VERSION")
+          if [ -n "$ICON" ]; then
+            ARGS+=(--icon "$ICON")
+          fi
+          pake "${ARGS[@]}"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: logiciel-${{ inputs.platform }}
+          path: dist/*
+          if-no-files-found: error
