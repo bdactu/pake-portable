@@ -4,8 +4,17 @@ name: Fabriquer mon logiciel portable
 on:
   workflow_dispatch:
     inputs:
+      platform:
+        description: "Sur quel système fabriquer le logiciel ?"
+        required: true
+        type: choice
+        options:
+          - windows-latest
+          - macos-latest
+        default: windows-latest
+
       website_url:
-        description: "Adresse du site à transformer"
+        description: "URL du site à transformer"
         required: true
         type: string
 
@@ -26,21 +35,24 @@ on:
         type: string
 
       new_window:
-        description: "Ouvrir les liens externes dans une nouvelle fenêtre"
+        description: "Autoriser l'ouverture de nouvelles fenêtres"
         required: false
         default: false
         type: boolean
 
+      universal_mac:
+        description: "Créer une version Mac Intel + Apple Silicon"
+        required: false
+        default: true
+        type: boolean
+
 jobs:
   build:
-    name: Compilation Windows
-    runs-on: windows-latest
-    timeout-minutes: 35
+    name: Compilation
+    runs-on: ${{ inputs.platform }}
+    timeout-minutes: 60
 
     steps:
-      - name: Récupérer le projet
-        uses: actions/checkout@v4
-
       - name: Installer Node.js
         uses: actions/setup-node@v4
         with:
@@ -49,42 +61,79 @@ jobs:
       - name: Installer Rust
         uses: dtolnay/rust-toolchain@stable
 
-      - name: Installer Pake
+      - name: Installer Pake CLI
         run: npm install -g pake-cli
 
-      - name: Préparer le dossier
-        run: New-Item -ItemType Directory -Force dist
+      - name: Créer le dossier de sortie
+        shell: bash
+        run: mkdir -p dist
 
-      - name: Compiler le logiciel
+      - name: Compiler pour Windows
+        if: inputs.platform == 'windows-latest'
         shell: pwsh
-        working-directory: dist
         env:
-          INPUT_URL: ${{ inputs.website_url }}
-          INPUT_NAME: ${{ inputs.app_name }}
-          INPUT_ICON: ${{ inputs.icon_url }}
-          INPUT_VERSION: ${{ inputs.app_version }}
-          INPUT_NEW_WINDOW: ${{ inputs.new_window }}
+          URL: ${{ inputs.website_url }}
+          APP_NAME: ${{ inputs.app_name }}
+          ICON: ${{ inputs.icon_url }}
+          VERSION: ${{ inputs.app_version }}
+          NEW_WINDOW: ${{ inputs.new_window }}
         run: |
+          Set-Location dist
+
           $args = @(
-            $env:INPUT_URL,
-            "--name", $env:INPUT_NAME,
-            "--app-version", $env:INPUT_VERSION
+            $env:URL,
+            "--name", $env:APP_NAME,
+            "--app-version", $env:VERSION,
+            "--keep-binary"
           )
 
-          if ($env:INPUT_ICON) {
-            $args += "--icon", $env:INPUT_ICON
+          if ($env:ICON) {
+            $args += "--icon", $env:ICON
           }
 
-          if ($env:INPUT_NEW_WINDOW -eq "true") {
+          if ($env:NEW_WINDOW -eq "true") {
             $args += "--new-window"
           }
 
           pake @args
 
+      - name: Compiler pour macOS
+        if: inputs.platform == 'macos-latest'
+        shell: bash
+        env:
+          URL: ${{ inputs.website_url }}
+          APP_NAME: ${{ inputs.app_name }}
+          ICON: ${{ inputs.icon_url }}
+          VERSION: ${{ inputs.app_version }}
+          NEW_WINDOW: ${{ inputs.new_window }}
+          UNIVERSAL: ${{ inputs.universal_mac }}
+        run: |
+          cd dist
+
+          ARGS=(
+            "$URL"
+            "--name" "$APP_NAME"
+            "--app-version" "$VERSION"
+          )
+
+          if [ -n "$ICON" ]; then
+            ARGS+=("--icon" "$ICON")
+          fi
+
+          if [ "$NEW_WINDOW" = "true" ]; then
+            ARGS+=("--new-window")
+          fi
+
+          if [ "$UNIVERSAL" = "true" ]; then
+            ARGS+=("--multi-arch")
+          fi
+
+          pake "${ARGS[@]}"
+
       - name: Publier le logiciel
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ inputs.app_name }}-Windows
-          path: dist/*.msi
+          name: ${{ inputs.app_name }}-${{ inputs.platform == 'windows-latest' && 'Windows' || 'macOS' }}
+          path: dist/*
           if-no-files-found: error
           retention-days: 30
