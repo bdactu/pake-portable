@@ -1,9 +1,16 @@
-```yaml
-name: Générer un logiciel portable
+name: Générer un logiciel
 
 on:
   workflow_dispatch:
     inputs:
+      platform:
+        description: Système cible
+        type: choice
+        required: true
+        options:
+          - windows-latest
+          - macos-latest
+
       app_name:
         description: Nom du logiciel
         type: string
@@ -15,7 +22,7 @@ on:
         required: true
 
       icon_url:
-        description: Adresse de l'icône Windows au format ICO (facultatif)
+        description: Adresse de l'icône (facultatif)
         type: string
         required: false
 
@@ -27,11 +34,11 @@ on:
 
 jobs:
   build:
-    name: Compiler le logiciel portable Windows
-    runs-on: windows-latest
+    name: Compiler le logiciel
+    runs-on: ${{ inputs.platform }}
 
     steps:
-      - name: Récupérer les fichiers du dépôt
+      - name: Récupérer les fichiers
         uses: actions/checkout@v4
 
       - name: Installer Node.js
@@ -42,10 +49,10 @@ jobs:
       - name: Installer Rust
         uses: dtolnay/rust-toolchain@stable
 
-      - name: Installer Pake CLI
+      - name: Installer Pake
         run: npm install --global pake-cli
 
-      - name: Compiler le logiciel portable
+      - name: Compiler le logiciel
         shell: bash
         env:
           URL: ${{ inputs.website_url }}
@@ -59,7 +66,6 @@ jobs:
             "$URL"
             --name "$APP"
             --app-version "$VERSION"
-            --keep-binary
           )
 
           if [ -n "$ICON" ]; then
@@ -80,11 +86,10 @@ jobs:
             exit 1
           fi
 
-      - name: Publier le logiciel portable
+      - name: Publier le logiciel
         uses: actions/upload-artifact@v4
         with:
-          name: logiciel-portable-windows
+          name: logiciel-${{ inputs.platform }}
           path: dist/**
           if-no-files-found: error
           retention-days: 7
-```
