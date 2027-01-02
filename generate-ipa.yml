@@ -9,15 +9,11 @@ on:
         type: string
         required: true
       website_url:
-        description: URL du site
+        description: Adresse du site Internet
         type: string
         required: true
-      icon_url:
-        description: URL de l'icône
-        type: string
-        required: false
       app_version:
-        description: Version
+        description: Version de l'application
         type: string
         default: "1.0.0"
         required: true
@@ -28,85 +24,161 @@ on:
 
 jobs:
   build:
+    name: Compiler l'application iOS non signée
     runs-on: macos-latest
+
     steps:
+      - name: Récupérer les fichiers
+        uses: actions/checkout@v4
+
       - name: Installer XcodeGen
         run: brew install xcodegen
 
       - name: Créer le projet iOS
-        env:
-          APP: ${{ inputs.app_name }}
-          URL: ${{ inputs.website_url }}
-          VERSION: ${{ inputs.app_version }}
-          EXTERNAL: ${{ inputs.open_external }}
         run: |
           mkdir -p Sources dist
 
           cat > project.yml <<'EOF'
-          name: WebWrapper
+          name: GeneratedWebApp
+
           options:
             deploymentTarget:
               iOS: "15.0"
+
           targets:
-            WebWrapper:
+            GeneratedWebApp:
               type: application
               platform: iOS
               sources:
                 - Sources
               settings:
                 base:
-                  PRODUCT_BUNDLE_IDENTIFIER: org.generated.webwrapper
+                  PRODUCT_BUNDLE_IDENTIFIER: org.generated.webapp
+                  PRODUCT_NAME: GeneratedWebApp
                   SWIFT_VERSION: "5.0"
                   GENERATE_INFOPLIST_FILE: YES
+                  INFOPLIST_KEY_START_URL: "$(START_URL)"
+                  INFOPLIST_KEY_OPEN_EXTERNAL: "$(OPEN_EXTERNAL)"
           EOF
 
-          cat > Sources/WebWrapperApp.swift <<'EOF'
+          cat > Sources/GeneratedWebApp.swift <<'EOF'
           import SwiftUI
           import WebKit
 
           @main
-          struct WebWrapperApp: App {
-            var body: some Scene {
-              WindowGroup {
-                WebView().ignoresSafeArea()
+          struct GeneratedWebApp: App {
+              var body: some Scene {
+                  WindowGroup {
+                      WebView().ignoresSafeArea()
+                  }
               }
-            }
           }
 
           struct WebView: UIViewRepresentable {
-            func makeUIView(context: Context) -> WKWebView {
-              let view = WKWebView()
-              view.load(URLRequest(url: URL(string: ProcessInfo.processInfo.environment["START_URL"] ?? "https://example.com")!))
-              return view
-            }
-            func updateUIView(_ uiView: WKWebView, context: Context) {}
+              func makeCoordinator() -> Coordinator {
+                  Coordinator()
+              }
+
+              func makeUIView(context: Context) -> WKWebView {
+                  let configuration = WKWebViewConfiguration()
+                  let view = WKWebView(
+                      frame: .zero,
+                      configuration: configuration
+                  )
+
+                  view.navigationDelegate = context.coordinator
+
+                  if let address = Bundle.main.object(
+                      forInfoDictionaryKey: "START_URL"
+                  ) as? String,
+                     let url = URL(string: address) {
+                      view.load(URLRequest(url: url))
+                  }
+
+                  return view
+              }
+
+              func updateUIView(
+                  _ uiView: WKWebView,
+                  context: Context
+              ) {}
+
+              class Coordinator: NSObject, WKNavigationDelegate {
+                  private var openExternal: Bool {
+                      (Bundle.main.object(
+                          forInfoDictionaryKey: "OPEN_EXTERNAL"
+                      ) as? String)?.lowercased() == "true"
+                  }
+
+                  private var mainHost: String? {
+                      guard let address = Bundle.main.object(
+                          forInfoDictionaryKey: "START_URL"
+                      ) as? String else {
+                          return nil
+                      }
+                      return URL(string: address)?.host
+                  }
+
+                  func webView(
+                      _ webView: WKWebView,
+                      decidePolicyFor navigationAction: WKNavigationAction,
+                      decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
+                  ) {
+                      guard
+                          openExternal,
+                          let url = navigationAction.request.url,
+                          let host = url.host,
+                          let originalHost = mainHost,
+                          host.caseInsensitiveCompare(originalHost) != .orderedSame,
+                          navigationAction.targetFrame?.isMainFrame != false
+                      else {
+                          decisionHandler(.allow)
+                          return
+                      }
+
+                      UIApplication.shared.open(url)
+                      decisionHandler(.cancel)
+                  }
+              }
           }
           EOF
 
           xcodegen generate
 
-      - name: Compiler IPA non signé
+      - name: Compiler l'application iOS
         env:
           URL: ${{ inputs.website_url }}
           VERSION: ${{ inputs.app_version }}
           APP: ${{ inputs.app_name }}
+          EXTERNAL: ${{ inputs.open_external }}
         run: |
           xcodebuild \
-            -project WebWrapper.xcodeproj \
-            -scheme WebWrapper \
+            -project GeneratedWebApp.xcodeproj \
+            -scheme GeneratedWebApp \
             -configuration Release \
             -sdk iphoneos \
             -derivedDataPath build \
+            -archivePath build/GeneratedWebApp.xcarchive \
+            START_URL="$URL" \
+            OPEN_EXTERNAL="$EXTERNAL" \
+            MARKETING_VERSION="$VERSION" \
             CODE_SIGNING_ALLOWED=NO \
-            build
+            archive
 
-          APP_PATH=$(find build/Build/Products/Release-iphoneos -name '*.app' -maxdepth 1 | head -1)
+          APP_PATH="build/GeneratedWebApp.xcarchive/Products/Applications/GeneratedWebApp.app"
+
+          test -d "$APP_PATH"
+
           mkdir -p package/Payload
           cp -R "$APP_PATH" package/Payload/
-          cd package
-          zip -r "../dist/application.ipa" Payload
 
-      - uses: actions/upload-artifact@v4
+          cd package
+          zip -r ../dist/application.ipa Payload
+
+      - name: Publier l'IPA non signée
+        uses: actions/upload-artifact@v4
         with:
-          name: application-ios-ipa-non-signe
-          path: dist/*.ipa
+          name: application-ios-ipa-non-signee
+          path: dist/application.ipa
+          if-no-files-found: error
+          retention-days: 7
