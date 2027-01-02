@@ -1,4 +1,4 @@
-name: Générer un logiciel
+name: Générer un logiciel fixe
 
 on:
   workflow_dispatch:
