@@ -1,4 +1,3 @@
-```yaml
 name: Générer un fichier APK
 
 on:
@@ -267,4 +266,3 @@ jobs:
           path: dist/application.apk
           if-no-files-found: error
           retention-days: 7
-```
