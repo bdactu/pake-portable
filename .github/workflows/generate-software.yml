@@ -1,0 +1,92 @@
+
+name: Générer un logiciel
+
+on:
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: Système cible
+        type: choice
+        required: true
+        options:
+          - windows-latest
+          - macos-latest
+      app_name:
+        description: Nom du logiciel
+        type: string
+        required: true
+      website_url:
+        description: Adresse du site Internet
+        type: string
+        required: true
+      icon_url:
+        description: Adresse de l'icône (facultatif)
+        type: string
+        required: false
+      app_version:
+        description: Version du logiciel
+        type: string
+        default: "1.0.0"
+        required: true
+
+jobs:
+  build:
+    name: Compiler le logiciel
+    runs-on: ${{ inputs.platform }}
+
+    steps:
+      - name: Récupérer les fichiers
+        uses: actions/checkout@v4
+
+      - name: Installer Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22.12.0"
+
+      - name: Installer Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Installer Pake
+        run: npm install --global pake-cli
+
+      - name: Compiler le logiciel
+        shell: bash
+        env:
+          URL: ${{ inputs.website_url }}
+          APP: ${{ inputs.app_name }}
+          ICON: ${{ inputs.icon_url }}
+          VERSION: ${{ inputs.app_version }}
+        run: |
+          mkdir -p dist
+
+          ARGS=(
+            "$URL"
+            --name "$APP"
+            --app-version "$VERSION"
+          )
+
+          if [ -n "$ICON" ]; then
+            ARGS+=(--icon "$ICON")
+          fi
+
+          cd dist
+          pake "${ARGS[@]}"
+
+      - name: Vérifier les fichiers générés
+        shell: bash
+        run: |
+          echo "Fichiers générés :"
+          find dist -maxdepth 3 -type f
+
+          if [ -z "$(find dist -type f -print -quit)" ]; then
+            echo "Erreur : aucun fichier n'a été généré."
+            exit 1
+          fi
+
+      - name: Publier le logiciel
+        uses: actions/upload-artifact@v4
+        with:
+          name: logiciel-${{ inputs.platform }}
+          path: dist/**
+          if-no-files-found: error
+          retention-days: 7
