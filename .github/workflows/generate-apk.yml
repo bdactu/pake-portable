@@ -1,0 +1,270 @@
+```yaml
+name: Générer un fichier APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      app_name:
+        description: Nom de l'application
+        type: string
+        required: true
+
+      website_url:
+        description: Adresse du site Internet
+        type: string
+        required: true
+
+      icon_url:
+        description: Adresse d'une icône PNG (facultatif)
+        type: string
+        required: false
+
+      app_version:
+        description: Version de l'application
+        type: string
+        default: "1.0.0"
+        required: true
+
+      open_external:
+        description: Ouvrir les liens externes dans le navigateur
+        type: boolean
+        default: false
+
+jobs:
+  build:
+    name: Compiler l'application Android
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Récupérer le dépôt
+        uses: actions/checkout@v4
+
+      - name: Installer Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Installer Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Installer Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
+      - name: Installer les composants Android
+        run: |
+          sdkmanager "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Créer le projet Android
+        env:
+          APP: ${{ inputs.app_name }}
+        run: |
+          mkdir -p app/src/main/java/com/generated/webapp
+          mkdir -p app/src/main/res/values
+          mkdir -p app/src/main/res/drawable-nodpi
+
+          python3 - <<'PY'
+          import os
+          import html
+          from pathlib import Path
+
+          name = html.escape(os.environ["APP"])
+          Path("app/src/main/res/values/strings.xml").write_text(
+              f'<resources><string name="app_name">{name}</string></resources>',
+              encoding="utf-8"
+          )
+          PY
+
+          cat > settings.gradle <<'EOF'
+          pluginManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+                  gradlePluginPortal()
+              }
+          }
+
+          dependencyResolutionManagement {
+              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+              repositories {
+                  google()
+                  mavenCentral()
+              }
+          }
+
+          rootProject.name = "GeneratedWebApp"
+          include(":app")
+          EOF
+
+          cat > build.gradle <<'EOF'
+          plugins {
+              id 'com.android.application' version '8.7.3' apply false
+          }
+          EOF
+
+          cat > app/build.gradle <<'EOF'
+          plugins {
+              id 'com.android.application'
+          }
+
+          android {
+              namespace 'com.generated.webapp'
+              compileSdk 35
+
+              defaultConfig {
+                  applicationId 'com.generated.webapp'
+                  minSdk 23
+                  targetSdk 35
+                  versionCode 1
+                  versionName providers.gradleProperty("appVersion").getOrElse("1.0.0")
+
+                  buildConfigField "String", "START_URL",
+                      groovy.json.JsonOutput.toJson(
+                          providers.gradleProperty("startUrl").get()
+                      )
+
+                  buildConfigField "boolean", "OPEN_EXTERNAL",
+                      providers.gradleProperty("openExternal").getOrElse("false")
+                          .toBoolean().toString()
+              }
+
+              buildFeatures {
+                  buildConfig true
+              }
+          }
+          EOF
+
+          cat > app/src/main/AndroidManifest.xml <<'EOF'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <uses-permission android:name="android.permission.INTERNET"/>
+
+              <application
+                  android:label="@string/app_name"
+                  android:allowBackup="false"
+                  android:usesCleartextTraffic="false">
+
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN"/>
+                          <category android:name="android.intent.category.LAUNCHER"/>
+                      </intent-filter>
+                  </activity>
+              </application>
+          </manifest>
+          EOF
+
+          cat > app/src/main/java/com/generated/webapp/MainActivity.java <<'EOF'
+          package com.generated.webapp;
+
+          import android.app.Activity;
+          import android.os.Bundle;
+          import android.content.Intent;
+          import android.net.Uri;
+          import android.webkit.WebView;
+          import android.webkit.WebViewClient;
+          import android.webkit.WebResourceRequest;
+          import android.webkit.WebSettings;
+
+          public class MainActivity extends Activity {
+              private WebView web;
+
+              @Override
+              protected void onCreate(Bundle savedInstanceState) {
+                  super.onCreate(savedInstanceState);
+
+                  web = new WebView(this);
+                  setContentView(web);
+
+                  WebSettings settings = web.getSettings();
+                  settings.setJavaScriptEnabled(true);
+                  settings.setDomStorageEnabled(true);
+
+                  final String mainHost =
+                      Uri.parse(BuildConfig.START_URL).getHost();
+
+                  web.setWebViewClient(new WebViewClient() {
+                      @Override
+                      public boolean shouldOverrideUrlLoading(
+                          WebView view,
+                          WebResourceRequest request
+                      ) {
+                          Uri uri = request.getUrl();
+                          String targetHost = uri.getHost();
+
+                          boolean external =
+                              mainHost != null &&
+                              targetHost != null &&
+                              !mainHost.equalsIgnoreCase(targetHost);
+
+                          if (BuildConfig.OPEN_EXTERNAL && external) {
+                              Intent intent = new Intent(
+                                  Intent.ACTION_VIEW, uri
+                              );
+                              startActivity(intent);
+                              return true;
+                          }
+
+                          return false;
+                      }
+                  });
+
+                  web.loadUrl(BuildConfig.START_URL);
+              }
+
+              @Override
+              public void onBackPressed() {
+                  if (web != null && web.canGoBack()) {
+                      web.goBack();
+                  } else {
+                      super.onBackPressed();
+                  }
+              }
+          }
+          EOF
+
+      - name: Télécharger l'icône
+        if: ${{ inputs.icon_url != '' }}
+        env:
+          ICON: ${{ inputs.icon_url }}
+        run: |
+          curl --fail --location "$ICON" \
+            --output app/src/main/res/drawable-nodpi/app_icon.png
+
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("app/src/main/AndroidManifest.xml")
+          s = p.read_text(encoding="utf-8")
+          s = s.replace(
+              'android:label="@string/app_name"',
+              'android:label="@string/app_name" android:icon="@drawable/app_icon"'
+          )
+          p.write_text(s, encoding="utf-8")
+          PY
+
+      - name: Compiler l'APK
+        env:
+          URL: ${{ inputs.website_url }}
+          VERSION: ${{ inputs.app_version }}
+          EXTERNAL: ${{ inputs.open_external }}
+        run: |
+          gradle assembleDebug \
+            -PstartUrl="$URL" \
+            -PappVersion="$VERSION" \
+            -PopenExternal="$EXTERNAL"
+
+          mkdir -p dist
+          cp app/build/outputs/apk/debug/app-debug.apk \
+            dist/application.apk
+
+      - name: Publier l'APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: application-android-apk
+          path: dist/application.apk
+          if-no-files-found: error
+          retention-days: 7
+```
