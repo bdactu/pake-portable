@@ -1,4 +1,3 @@
-```yaml
 name: Générer un fichier IPA
 
 on:
@@ -187,4 +186,3 @@ jobs:
           path: dist/application.ipa
           if-no-files-found: error
           retention-days: 7
-```
